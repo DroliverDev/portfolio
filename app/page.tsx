@@ -78,13 +78,13 @@ export default function Home() {
       name: profile.name || portfolioData.profile.name,
       title: {
         pt: profile.title || portfolioData.profile.title.pt,
-        en: profile.title || portfolioData.profile.title.en,
+        en: profile.titleEn || portfolioData.profile.title.en,
       },
       summary: {
-        pt: profile.summary || portfolioData.profile.summary.pt,
-        en: profile.summary || portfolioData.profile.summary.en,
+        pt: profile.bio || portfolioData.profile.summary.pt,
+        en: profile.bioEn || portfolioData.profile.summary.en,
       },
-      imageUrl: profile.imageUrl || "/profile.webp",
+      imageUrl: profile.profileImageUrl || "/profile.webp",
     };
   }, [profile]);
 
@@ -106,8 +106,14 @@ export default function Home() {
         en: category,
       },
       skills: items.map((skill) => ({
-        name: language === "en" ? skill.name_en || skill.name : skill.name,
-        level: skill.level,
+        name: language === "en" ? skill.nameEn || skill.name : skill.name,
+        level: (() => {
+          const parsed = Number(skill.level);
+          if (!Number.isNaN(parsed)) {
+            return Math.max(1, Math.min(5, parsed)) as 1 | 2 | 3 | 4 | 5;
+          }
+          return 3;
+        })(),
       })),
     }));
   }, [language, skills]);
@@ -119,17 +125,17 @@ export default function Home() {
 
     return projects.map((project) => ({
       id: project.id,
-      name: project.name,
+      name: language === "en" ? project.nameEn || project.name : project.name,
       image: project.imageUrl || "/projects/revops-console.svg",
       description: {
         pt: project.description,
-        en: project.description,
+        en: project.descriptionEn || project.description,
       },
       tech: project.techStack,
-      projectUrl: project.liveUrl || "#",
+      projectUrl: project.projectUrl || "#",
       githubUrl: project.githubUrl || "#",
     }));
-  }, [projects]);
+  }, [language, projects]);
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-[radial-gradient(circle_at_10%_8%,rgba(0,21,64,0.12),transparent_28%),radial-gradient(circle_at_85%_35%,rgba(15,23,42,0.05),transparent_36%),linear-gradient(180deg,#f8fafc_0%,#f5f7fb_44%,#f8fafc_100%)]">

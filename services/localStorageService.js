@@ -4,28 +4,49 @@ const STORAGE_KEY = "portfolio-dashboard-local-v1";
 
 const defaultData = {
   profile: {
+    id: "",
     name: portfolioData.profile.name,
     title: portfolioData.profile.title.pt,
-    summary: portfolioData.profile.summary.pt,
-    imageUrl: "/profile.webp",
+    titleEn: portfolioData.profile.title.en,
+    bio: portfolioData.profile.summary.pt,
+    bioEn: portfolioData.profile.summary.en,
+    profileImageUrl: "/profile.webp",
+    linkedInUrl: "",
+    githubUrl: "",
+    trailheadUrl: "",
+    email: "",
+    phone: "",
+    whatsappPhone: portfolioData.whatsapp.number,
+    yearsExperience: 0,
+    location: "",
   },
   skills: portfolioData.skillGroups.flatMap((group) =>
     group.skills.map((skill, index) => ({
       id: `seed-${group.key}-${index}`,
       name: skill.name,
-      name_en: skill.name,
-      level: skill.level,
+      nameEn: skill.name,
+      level: String(skill.level),
       category: group.title.pt,
+      profileId: "",
+      displayOrder: index,
     }))
   ),
   projects: portfolioData.projects.map((project) => ({
     id: project.id,
     name: project.name,
+    nameEn: project.name,
     description: project.description.pt,
+    descriptionEn: project.description.en,
+    shortDescription: project.description.pt,
+    shortDescriptionEn: project.description.en,
+    slug: project.id,
+    architectureNotes: "",
     techStack: project.tech,
     imageUrl: project.image,
     githubUrl: project.githubUrl,
-    liveUrl: project.projectUrl,
+    projectUrl: project.projectUrl,
+    isFeatured: false,
+    profileId: "",
   })),
   dirty: {
     profile: false,
@@ -40,20 +61,46 @@ function isBrowser() {
 }
 
 function normalizeData(input) {
+  const source = input || {};
+  const sourceProfile = source.profile || {};
+  const sourceSkills = Array.isArray(source.skills) ? source.skills : [];
+  const sourceProjects = Array.isArray(source.projects) ? source.projects : [];
+
   return {
     ...defaultData,
-    ...(input || {}),
+    ...source,
     profile: {
       ...defaultData.profile,
-      ...(input?.profile || {}),
+      ...sourceProfile,
+      bio: sourceProfile.bio || sourceProfile.summary || defaultData.profile.bio,
+      bioEn: sourceProfile.bioEn || sourceProfile.summary || defaultData.profile.bioEn,
+      profileImageUrl:
+        sourceProfile.profileImageUrl || sourceProfile.imageUrl || defaultData.profile.profileImageUrl,
+      yearsExperience: Number(sourceProfile.yearsExperience || defaultData.profile.yearsExperience) || 0,
     },
-    skills: Array.isArray(input?.skills) ? input.skills : [],
-    projects: Array.isArray(input?.projects) ? input.projects : [],
+    skills: sourceSkills.map((skill, index) => ({
+      ...defaultData.skills[0],
+      ...skill,
+      nameEn: skill.nameEn || skill.name_en || skill.name || "",
+      level: String(skill.level ?? ""),
+      displayOrder: Number(skill.displayOrder ?? index),
+    })),
+    projects: sourceProjects.map((project) => ({
+      ...defaultData.projects[0],
+      ...project,
+      nameEn: project.nameEn || project.name || "",
+      descriptionEn: project.descriptionEn || project.description || "",
+      shortDescription: project.shortDescription || project.description || "",
+      shortDescriptionEn: project.shortDescriptionEn || project.descriptionEn || project.description || "",
+      projectUrl: project.projectUrl || project.liveUrl || "",
+      isFeatured: Boolean(project.isFeatured),
+      techStack: Array.isArray(project.techStack) ? project.techStack : [],
+    })),
     dirty: {
       ...defaultData.dirty,
-      ...(input?.dirty || {}),
+      ...(source.dirty || {}),
     },
-    lastSyncedAt: input?.lastSyncedAt || null,
+    lastSyncedAt: source.lastSyncedAt || null,
   };
 }
 

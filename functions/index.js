@@ -36,23 +36,55 @@ function createState() {
   return `${Date.now()}-${crypto.randomUUID()}`;
 }
 
-function setStateCookie(res, state) {
-  res.cookie("sf_oauth_state", state, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    maxAge: 10 * 60 * 1000,
-    path: "/",
-  });
+function buildSignedOAuthState(clientSecret) {
+  const payload = `${Date.now()}:${createState()}`;
+  const payloadEncoded = Buffer.from(payload, "utf8").toString("base64url");
+  const signature = crypto
+    .createHmac("sha256", clientSecret)
+    .update(payloadEncoded)
+    .digest("base64url");
+  return `${payloadEncoded}.${signature}`;
 }
 
-function clearStateCookie(res) {
-  res.clearCookie("sf_oauth_state", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-  });
+function validateSignedOAuthState(state, clientSecret) {
+  if (!state || typeof state !== "string") {
+    return false;
+  }
+
+  const separator = state.lastIndexOf(".");
+  if (separator <= 0) {
+    return false;
+  }
+
+  const payloadEncoded = state.slice(0, separator);
+  const signature = state.slice(separator + 1);
+  const expectedSignature = crypto
+    .createHmac("sha256", clientSecret)
+    .update(payloadEncoded)
+    .digest("base64url");
+
+  if (signature.length !== expectedSignature.length) {
+    return false;
+  }
+
+  const validSignature = crypto.timingSafeEqual(
+    Buffer.from(signature),
+    Buffer.from(expectedSignature)
+  );
+
+  if (!validSignature) {
+    return false;
+  }
+
+  const payload = Buffer.from(payloadEncoded, "base64url").toString("utf8");
+  const [timestampRaw] = payload.split(":");
+  const timestamp = Number(timestampRaw);
+  if (!Number.isFinite(timestamp)) {
+    return false;
+  }
+
+  const maxAgeMs = 10 * 60 * 1000;
+  return Date.now() - timestamp <= maxAgeMs;
 }
 
 function readCookie(req, key) {
@@ -89,9 +121,13 @@ function readCookie(req, key) {
 }
 
 async function saveTokenData(tokenData) {
+  const filtered = Object.fromEntries(
+    Object.entries(tokenData).filter(([, value]) => value !== undefined && value !== null)
+  );
+
   await db.doc(TOKEN_DOC_PATH).set(
     {
-      ...tokenData,
+      ...filtered,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     },
     { merge: true }
@@ -201,6 +237,10 @@ async function refreshAccessToken() {
     instance_url: tokenResponse.instance_url || tokenData.instance_url,
     id_url: tokenResponse.id || tokenData.id_url,
   };
+
+  if (!nextTokenData.access_token || !nextTokenData.instance_url) {
+    throw new Error("Failed to refresh token: missing required fields");
+  }
 
   await saveTokenData(nextTokenData);
   return nextTokenData;
@@ -324,18 +364,26 @@ async function requestToken(bodyParams, loginUrl) {
   return response.json();
 }
 
+function isExpiredAuthorizationCodeError(error) {
+  const message = error?.message || "";
+  return (
+    message.includes("invalid_grant") &&
+    message.toLowerCase().includes("expired authorization code")
+  );
+}
+
 exports.authLogin = functions.https.onRequest(async (req, res) => {
   try {
-    const { clientId, redirectUri, loginUrl } = getConfig();
+    const { clientId, clientSecret, redirectUri, loginUrl } = getConfig();
 
-    const state = createState();
-    setStateCookie(res, state);
+    const state = buildSignedOAuthState(clientSecret);
 
     const authorizeUrl = new URL(`${loginUrl}/services/oauth2/authorize`);
     authorizeUrl.searchParams.set("response_type", "code");
     authorizeUrl.searchParams.set("client_id", clientId);
     authorizeUrl.searchParams.set("redirect_uri", redirectUri);
     authorizeUrl.searchParams.set("state", state);
+    authorizeUrl.searchParams.set("prompt", "login");
 
     return res.redirect(302, authorizeUrl.toString());
   } catch (error) {
@@ -348,14 +396,18 @@ exports.authCallback = functions.https.onRequest(async (req, res) => {
     const { clientId, clientSecret, redirectUri, loginUrl, frontendRedirect } = getConfig();
     const code = req.query.code;
     const state = req.query.state;
-    const stateFromCookie = readCookie(req, "sf_oauth_state");
 
     if (!code || typeof code !== "string") {
       return res.status(400).json({ error: "Missing OAuth code" });
     }
 
-    if (!state || typeof state !== "string" || stateFromCookie !== state) {
-      return res.status(400).json({ error: "Invalid OAuth state" });
+    if (!state || typeof state !== "string") {
+      return res.status(400).json({ error: "Missing state param" });
+    }
+
+    const isValidState = validateSignedOAuthState(state, clientSecret);
+    if (!isValidState) {
+      return res.status(400).json({ error: "Invalid or expired OAuth state - try logging in again" });
     }
 
     const tokenResponse = await requestToken(
@@ -369,16 +421,28 @@ exports.authCallback = functions.https.onRequest(async (req, res) => {
       loginUrl
     );
 
+    if (!tokenResponse.access_token || !tokenResponse.instance_url) {
+      throw new Error(
+        `Salesforce token response missing required fields: ${JSON.stringify(tokenResponse)}`
+      );
+    }
+
     await saveTokenData({
       access_token: tokenResponse.access_token,
-      refresh_token: tokenResponse.refresh_token,
+      refresh_token: tokenResponse.refresh_token || null,
       instance_url: tokenResponse.instance_url,
-      id_url: tokenResponse.id,
+      id_url: tokenResponse.id || null,
     });
 
-    clearStateCookie(res);
     return res.redirect(302, frontendRedirect);
   } catch (error) {
+    if (isExpiredAuthorizationCodeError(error)) {
+      const { frontendRedirect } = getConfig();
+      const redirectUrl = new URL(frontendRedirect);
+      redirectUrl.searchParams.set("oauthError", "expired_code");
+      return res.redirect(302, redirectUrl.toString());
+    }
+
     return res.status(500).json({ error: error.message || "authCallback failed" });
   }
 });

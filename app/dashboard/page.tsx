@@ -18,12 +18,12 @@ import { SignalBars } from "@/components/dashboard/SignalBars";
 import { Toast } from "@/components/dashboard/Toast";
 import { dashboardApi } from "@/services/dashboardApi";
 import {
+  clearDirty,
   getData,
-  markDirty,
   saveData,
   updateSection,
 } from "@/services/localStorageService";
-import { syncAll, syncProfile, syncProjects, syncSkills } from "@/services/syncService";
+import { syncAll } from "@/services/syncService";
 import type { DashboardSection, Profile, Project, Skill } from "@/types/dashboard";
 
 type DirtyFlags = {
@@ -34,15 +34,28 @@ type DirtyFlags = {
 
 export default function DashboardPage() {
   const [activeSection, setActiveSection] = useState<DashboardSection>("profile");
+  const [language, setLanguage] = useState<"pt" | "en">("pt");
   const [isLoading, setIsLoading] = useState(true);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isConnectingSalesforce, setIsConnectingSalesforce] = useState(false);
 
   const [profile, setProfile] = useState<Profile>({
+    id: "",
     name: "",
     title: "",
-    summary: "",
-    imageUrl: "",
+    titleEn: "",
+    bio: "",
+    bioEn: "",
+    profileImageUrl: "",
+    linkedInUrl: "",
+    githubUrl: "",
+    trailheadUrl: "",
+    email: "",
+    phone: "",
+    whatsappPhone: "",
+    yearsExperience: 0,
+    location: "",
   });
   const [skills, setSkills] = useState<Skill[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -53,20 +66,30 @@ export default function DashboardPage() {
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
   const [skillForm, setSkillForm] = useState<Omit<Skill, "id">>({
     name: "",
-    name_en: "",
-    level: 3,
+    nameEn: "",
+    level: "3",
     category: "",
+    profileId: "",
+    displayOrder: 0,
   });
 
   const [showProjectModal, setShowProjectModal] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [projectForm, setProjectForm] = useState<Omit<Project, "id">>({
     name: "",
+    nameEn: "",
     description: "",
+    descriptionEn: "",
+    shortDescription: "",
+    shortDescriptionEn: "",
+    slug: "",
+    architectureNotes: "",
     techStack: [],
     imageUrl: "",
     githubUrl: "",
-    liveUrl: "",
+    projectUrl: "",
+    isFeatured: false,
+    profileId: "",
   });
 
   const [savingProfile, setSavingProfile] = useState(false);
@@ -77,6 +100,31 @@ export default function DashboardPage() {
   function showToast(type: "success" | "error", message: string) {
     setToast({ type, message });
     setTimeout(() => setToast(null), 2500);
+  }
+
+  function toBarsLevel(level: string) {
+    const normalized = String(level).trim().toLowerCase();
+    const map: Record<string, number> = {
+      beginner: 1,
+      basic: 2,
+      intermediate: 3,
+      advanced: 4,
+      expert: 5,
+      junior: 2,
+      pleno: 3,
+      senior: 4,
+    };
+
+    if (map[normalized]) {
+      return map[normalized];
+    }
+
+    const parsed = Number(normalized);
+    if (!Number.isNaN(parsed)) {
+      return Math.max(1, Math.min(5, parsed));
+    }
+
+    return 3;
   }
 
   function hydrateFromStorage() {
@@ -105,8 +153,7 @@ export default function DashboardPage() {
 
   function updateProfileField<K extends keyof Profile>(field: K, value: Profile[K]) {
     const nextProfile = { ...profile, [field]: value };
-    updateSection("profile", nextProfile);
-    const next = markDirty("profile");
+    const next = updateSection("profile", nextProfile);
 
     setProfile(nextProfile);
     setDirty(next.dirty as DirtyFlags);
@@ -204,11 +251,7 @@ export default function DashboardPage() {
       setDirty(result.state.dirty as DirtyFlags);
       setLastSyncedAt(result.state.lastSyncedAt);
 
-      if (result.updatedSections.length === 0) {
-        showToast("success", "Nenhuma alteracao pendente para sincronizar.");
-      } else {
-        showToast("success", `Sincronizado: ${result.updatedSections.join(", ")}.`);
-      }
+      showToast("success", `Dados atualizados do Salesforce: ${result.updatedSections.join(", ")}.`);
     } catch {
       showToast("error", "Falha de sincronizacao. Alteracoes locais foram mantidas.");
       hydrateFromStorage();
@@ -217,19 +260,40 @@ export default function DashboardPage() {
     }
   };
 
+  const handleConnectSalesforce = async () => {
+    if (isConnectingSalesforce) {
+      return;
+    }
+
+    setIsConnectingSalesforce(true);
+
+    try {
+      const status = await dashboardApi.getAuthStatus();
+      if (status.authenticated) {
+        showToast("success", "Salesforce ja esta conectado.");
+        setIsConnectingSalesforce(false);
+        return;
+      }
+    } catch (error) {
+      console.error("Failed to check auth status:", error);
+    }
+
+    const loginUrl =
+      process.env.NEXT_PUBLIC_SALESFORCE_LOGIN_URL ||
+      "https://us-central1-ict-digital.cloudfunctions.net/authLogin";
+    window.location.href = loginUrl;
+  };
+
   const saveProfileChanges = async () => {
     try {
       setSavingProfile(true);
-      const result = await syncProfile();
-      if (result.skipped) {
-        showToast("success", "Sem alteracoes pendentes de perfil.");
-      } else {
-        showToast("success", "Perfil sincronizado com sucesso.");
-      }
-      hydrateFromStorage();
+      await dashboardApi.saveProfile(profile);
+      const next = saveData({ ...clearDirty("profile"), lastSyncedAt: new Date().toISOString() });
+      setDirty(next.dirty as DirtyFlags);
+      setLastSyncedAt(next.lastSyncedAt);
+      showToast("success", "Perfil salvo no Salesforce.");
     } catch {
-      showToast("error", "Perfil salvo localmente. Sincronize novamente depois.");
-      hydrateFromStorage();
+      showToast("error", "Falha ao salvar perfil. Tente novamente.");
     } finally {
       setSavingProfile(false);
     }
@@ -237,7 +301,7 @@ export default function DashboardPage() {
 
   function openCreateSkillModal() {
     setEditingSkill(null);
-    setSkillForm({ name: "", name_en: "", level: 3, category: "" });
+    setSkillForm({ name: "", nameEn: "", level: "3", category: "", profileId: "", displayOrder: 0 });
     setShowSkillModal(true);
   }
 
@@ -245,9 +309,11 @@ export default function DashboardPage() {
     setEditingSkill(skill);
     setSkillForm({
       name: skill.name,
-      name_en: skill.name_en,
+      nameEn: skill.nameEn,
       level: skill.level,
       category: skill.category,
+      profileId: skill.profileId,
+      displayOrder: skill.displayOrder,
     });
     setShowSkillModal(true);
   }
@@ -259,22 +325,24 @@ export default function DashboardPage() {
         ? { ...editingSkill, ...skillForm }
         : { id: `skill-${Date.now()}`, ...skillForm };
 
+      if (editingSkill) {
+        await dashboardApi.updateSkill(nextSkill);
+      } else {
+        await dashboardApi.createSkill(nextSkill);
+      }
+
       const nextSkills = editingSkill
         ? skills.map((item) => (item.id === editingSkill.id ? nextSkill : item))
         : [nextSkill, ...skills];
 
-      updateSection("skills", nextSkills);
-      const dirtyState = markDirty("skills");
+      const next = saveData({ ...updateSection("skills", nextSkills), ...clearDirty("skills"), lastSyncedAt: new Date().toISOString() });
       setSkills(nextSkills);
-      setDirty(dirtyState.dirty as DirtyFlags);
+      setDirty(next.dirty as DirtyFlags);
+      setLastSyncedAt(next.lastSyncedAt);
       setShowSkillModal(false);
-
-      await syncSkills();
-      hydrateFromStorage();
       showToast("success", editingSkill ? "Skill atualizada." : "Skill criada.");
     } catch {
-      showToast("error", "Skill salva localmente. Sincronize novamente depois.");
-      hydrateFromStorage();
+      showToast("error", "Falha ao salvar skill. Tente novamente.");
     } finally {
       setSavingSkill(false);
     }
@@ -282,18 +350,15 @@ export default function DashboardPage() {
 
   const removeSkill = async (id: string) => {
     try {
+      await dashboardApi.deleteSkill(id);
       const nextSkills = skills.filter((skill) => skill.id !== id);
-      updateSection("skills", nextSkills);
-      const dirtyState = markDirty("skills");
+      const next = saveData({ ...updateSection("skills", nextSkills), ...clearDirty("skills"), lastSyncedAt: new Date().toISOString() });
       setSkills(nextSkills);
-      setDirty(dirtyState.dirty as DirtyFlags);
-
-      await syncSkills();
-      hydrateFromStorage();
+      setDirty(next.dirty as DirtyFlags);
+      setLastSyncedAt(next.lastSyncedAt);
       showToast("success", "Skill removida.");
     } catch {
-      showToast("error", "Remocao salva localmente. Sincronize novamente depois.");
-      hydrateFromStorage();
+      showToast("error", "Falha ao remover skill. Tente novamente.");
     }
   };
 
@@ -301,11 +366,19 @@ export default function DashboardPage() {
     setEditingProject(null);
     setProjectForm({
       name: "",
+      nameEn: "",
       description: "",
+      descriptionEn: "",
+      shortDescription: "",
+      shortDescriptionEn: "",
+      slug: "",
+      architectureNotes: "",
       techStack: [],
       imageUrl: "",
       githubUrl: "",
-      liveUrl: "",
+      projectUrl: "",
+      isFeatured: false,
+      profileId: "",
     });
     setShowProjectModal(true);
   }
@@ -314,11 +387,19 @@ export default function DashboardPage() {
     setEditingProject(project);
     setProjectForm({
       name: project.name,
+      nameEn: project.nameEn,
       description: project.description,
+      descriptionEn: project.descriptionEn,
+      shortDescription: project.shortDescription,
+      shortDescriptionEn: project.shortDescriptionEn,
+      slug: project.slug,
+      architectureNotes: project.architectureNotes,
       techStack: project.techStack,
       imageUrl: project.imageUrl,
       githubUrl: project.githubUrl,
-      liveUrl: project.liveUrl,
+      projectUrl: project.projectUrl,
+      isFeatured: project.isFeatured,
+      profileId: project.profileId,
     });
     setShowProjectModal(true);
   }
@@ -330,22 +411,24 @@ export default function DashboardPage() {
         ? { ...editingProject, ...projectForm }
         : { id: `project-${Date.now()}`, ...projectForm };
 
+      if (editingProject) {
+        await dashboardApi.updateProject(nextProject);
+      } else {
+        await dashboardApi.createProject(nextProject);
+      }
+
       const nextProjects = editingProject
         ? projects.map((item) => (item.id === editingProject.id ? nextProject : item))
         : [nextProject, ...projects];
 
-      updateSection("projects", nextProjects);
-      const dirtyState = markDirty("projects");
+      const next = saveData({ ...updateSection("projects", nextProjects), ...clearDirty("projects"), lastSyncedAt: new Date().toISOString() });
       setProjects(nextProjects);
-      setDirty(dirtyState.dirty as DirtyFlags);
+      setDirty(next.dirty as DirtyFlags);
+      setLastSyncedAt(next.lastSyncedAt);
       setShowProjectModal(false);
-
-      await syncProjects();
-      hydrateFromStorage();
       showToast("success", editingProject ? "Projeto atualizado." : "Projeto criado.");
     } catch {
-      showToast("error", "Projeto salvo localmente. Sincronize novamente depois.");
-      hydrateFromStorage();
+      showToast("error", "Falha ao salvar projeto. Tente novamente.");
     } finally {
       setSavingProject(false);
     }
@@ -353,18 +436,15 @@ export default function DashboardPage() {
 
   const removeProject = async (id: string) => {
     try {
+      await dashboardApi.deleteProject(id);
       const nextProjects = projects.filter((project) => project.id !== id);
-      updateSection("projects", nextProjects);
-      const dirtyState = markDirty("projects");
+      const next = saveData({ ...updateSection("projects", nextProjects), ...clearDirty("projects"), lastSyncedAt: new Date().toISOString() });
       setProjects(nextProjects);
-      setDirty(dirtyState.dirty as DirtyFlags);
-
-      await syncProjects();
-      hydrateFromStorage();
+      setDirty(next.dirty as DirtyFlags);
+      setLastSyncedAt(next.lastSyncedAt);
       showToast("success", "Projeto removido.");
     } catch {
-      showToast("error", "Remocao salva localmente. Sincronize novamente depois.");
-      hydrateFromStorage();
+      showToast("error", "Falha ao remover projeto. Tente novamente.");
     }
   };
 
@@ -386,6 +466,26 @@ export default function DashboardPage() {
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#001540]">Area Logada</p>
             <h1 className="text-2xl font-semibold text-slate-900">Dashboard</h1>
             <p className="text-sm text-slate-600">Modo offline-first com sincronizacao manual.</p>
+            <div className="mt-2 inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+              <button
+                type="button"
+                onClick={() => setLanguage("pt")}
+                className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                  language === "pt" ? "bg-white text-[#001540] shadow-sm" : "text-slate-500 hover:text-slate-700"
+                }`}
+              >
+                PT
+              </button>
+              <button
+                type="button"
+                onClick={() => setLanguage("en")}
+                className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
+                  language === "en" ? "bg-white text-[#001540] shadow-sm" : "text-slate-500 hover:text-slate-700"
+                }`}
+              >
+                EN
+              </button>
+            </div>
           </div>
 
           <button
@@ -405,16 +505,12 @@ export default function DashboardPage() {
 
           <button
             type="button"
-            onClick={() => {
-              const loginUrl =
-                process.env.NEXT_PUBLIC_SALESFORCE_LOGIN_URL ||
-                "https://us-central1-ict-digital.cloudfunctions.net/authLogin";
-              window.location.href = loginUrl;
-            }}
+            onClick={handleConnectSalesforce}
+            disabled={isConnectingSalesforce}
             className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-[#001540] hover:text-[#001540]"
           >
             <ShieldCheck size={15} />
-            Conectar Salesforce
+            {isConnectingSalesforce ? "Verificando..." : "Conectar Salesforce"}
           </button>
 
           <nav className="mt-4 space-y-2">
@@ -489,24 +585,129 @@ export default function DashboardPage() {
                     onChange={(event) => updateProfileField("title", event.target.value)}
                   />
                 </label>
+
+                <label className="space-y-1">
+                  <span className="text-sm font-medium text-slate-700">Title (EN)</span>
+                  <input
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                    value={profile.titleEn}
+                    onChange={(event) => updateProfileField("titleEn", event.target.value)}
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-sm font-medium text-slate-700">Location</span>
+                  <input
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                    value={profile.location}
+                    onChange={(event) => updateProfileField("location", event.target.value)}
+                  />
+                </label>
               </div>
 
               <label className="block space-y-1">
-                <span className="text-sm font-medium text-slate-700">Summary</span>
+                <span className="text-sm font-medium text-slate-700">Bio (PT)</span>
                 <textarea
                   rows={4}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
-                  value={profile.summary}
-                  onChange={(event) => updateProfileField("summary", event.target.value)}
+                  value={profile.bio}
+                  onChange={(event) => updateProfileField("bio", event.target.value)}
                 />
               </label>
 
               <label className="block space-y-1">
-                <span className="text-sm font-medium text-slate-700">Profile image URL</span>
+                <span className="text-sm font-medium text-slate-700">Bio (EN)</span>
+                <textarea
+                  rows={4}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                  value={profile.bioEn}
+                  onChange={(event) => updateProfileField("bioEn", event.target.value)}
+                />
+              </label>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="text-sm font-medium text-slate-700">Profile image URL</span>
+                  <input
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                    value={profile.profileImageUrl}
+                    onChange={(event) => updateProfileField("profileImageUrl", event.target.value)}
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-sm font-medium text-slate-700">Years experience</span>
+                  <input
+                    type="number"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                    value={profile.yearsExperience}
+                    onChange={(event) =>
+                      updateProfileField("yearsExperience", Number(event.target.value || 0))
+                    }
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-sm font-medium text-slate-700">Email</span>
+                  <input
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                    value={profile.email}
+                    onChange={(event) => updateProfileField("email", event.target.value)}
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-sm font-medium text-slate-700">Phone</span>
+                  <input
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                    value={profile.phone}
+                    onChange={(event) => updateProfileField("phone", event.target.value)}
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-sm font-medium text-slate-700">WhatsApp</span>
+                  <input
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                    value={profile.whatsappPhone}
+                    onChange={(event) => updateProfileField("whatsappPhone", event.target.value)}
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-sm font-medium text-slate-700">LinkedIn URL</span>
+                  <input
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                    value={profile.linkedInUrl}
+                    onChange={(event) => updateProfileField("linkedInUrl", event.target.value)}
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-sm font-medium text-slate-700">GitHub URL</span>
+                  <input
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                    value={profile.githubUrl}
+                    onChange={(event) => updateProfileField("githubUrl", event.target.value)}
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-sm font-medium text-slate-700">Trailhead URL</span>
+                  <input
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                    value={profile.trailheadUrl}
+                    onChange={(event) => updateProfileField("trailheadUrl", event.target.value)}
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-sm font-medium text-slate-700">Profile ID</span>
                 <input
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
-                  value={profile.imageUrl}
-                  onChange={(event) => updateProfileField("imageUrl", event.target.value)}
+                  value={profile.id}
+                  onChange={(event) => updateProfileField("id", event.target.value)}
                 />
               </label>
 
@@ -546,12 +747,14 @@ export default function DashboardPage() {
                   >
                     <div className="space-y-1">
                       <p className="text-sm font-semibold text-slate-900">
-                        {skill.name} / {skill.name_en}
+                        {language === "en" ? skill.nameEn || skill.name : skill.name}
                       </p>
-                      <p className="text-xs text-slate-500">{skill.category}</p>
+                      <p className="text-xs text-slate-500">
+                        {skill.category} • order {skill.displayOrder}
+                      </p>
                     </div>
 
-                    <SignalBars level={skill.level} />
+                    <SignalBars level={toBarsLevel(skill.level)} />
 
                     <div className="flex gap-2">
                       <button
@@ -594,8 +797,13 @@ export default function DashboardPage() {
               <div className="grid gap-4 md:grid-cols-2">
                 {projects.map((project) => (
                   <article key={project.id} className="rounded-xl border border-slate-200 p-4">
-                    <h3 className="text-lg font-semibold text-slate-900">{project.name}</h3>
-                    <p className="mt-1 text-sm text-slate-600">{project.description}</p>
+                    <h3 className="text-lg font-semibold text-slate-900">
+                      {language === "en" ? project.nameEn || project.name : project.name}
+                    </h3>
+                    <p className="mt-1 text-sm text-slate-600">
+                      {language === "en" ? project.shortDescriptionEn || project.shortDescription : project.shortDescription}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">slug: {project.slug}</p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {project.techStack.map((tech) => (
                         <span
@@ -647,8 +855,8 @@ export default function DashboardPage() {
               <input
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
                 placeholder="Name (EN)"
-                value={skillForm.name_en}
-                onChange={(event) => setSkillForm((current) => ({ ...current, name_en: event.target.value }))}
+                value={skillForm.nameEn}
+                onChange={(event) => setSkillForm((current) => ({ ...current, nameEn: event.target.value }))}
               />
               <input
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
@@ -657,21 +865,40 @@ export default function DashboardPage() {
                 onChange={(event) => setSkillForm((current) => ({ ...current, category: event.target.value }))}
               />
               <label className="block space-y-1">
-                <span className="text-sm text-slate-600">Level (1-5)</span>
+                <span className="text-sm text-slate-600">Level (text or 1-5)</span>
                 <input
-                  type="number"
-                  min={1}
-                  max={5}
                   value={skillForm.level}
                   onChange={(event) =>
                     setSkillForm((current) => ({
                       ...current,
-                      level: Math.max(1, Math.min(5, Number(event.target.value || 1))) as Skill["level"],
+                      level: event.target.value,
                     }))
                   }
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
                 />
               </label>
+              <label className="block space-y-1">
+                <span className="text-sm text-slate-600">Display order</span>
+                <input
+                  type="number"
+                  value={skillForm.displayOrder}
+                  onChange={(event) =>
+                    setSkillForm((current) => ({
+                      ...current,
+                      displayOrder: Number(event.target.value || 0),
+                    }))
+                  }
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                />
+              </label>
+              <input
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                placeholder="Profile ID"
+                value={skillForm.profileId}
+                onChange={(event) =>
+                  setSkillForm((current) => ({ ...current, profileId: event.target.value }))
+                }
+              />
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -709,6 +936,14 @@ export default function DashboardPage() {
               />
               <input
                 className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                placeholder="Name (EN)"
+                value={projectForm.nameEn}
+                onChange={(event) =>
+                  setProjectForm((current) => ({ ...current, nameEn: event.target.value }))
+                }
+              />
+              <input
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
                 placeholder="Image URL"
                 value={projectForm.imageUrl}
                 onChange={(event) => setProjectForm((current) => ({ ...current, imageUrl: event.target.value }))}
@@ -721,19 +956,81 @@ export default function DashboardPage() {
               />
               <input
                 className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
-                placeholder="Live URL"
-                value={projectForm.liveUrl}
-                onChange={(event) => setProjectForm((current) => ({ ...current, liveUrl: event.target.value }))}
+                placeholder="Project URL"
+                value={projectForm.projectUrl}
+                onChange={(event) =>
+                  setProjectForm((current) => ({ ...current, projectUrl: event.target.value }))
+                }
+              />
+              <input
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                placeholder="Slug"
+                value={projectForm.slug}
+                onChange={(event) => setProjectForm((current) => ({ ...current, slug: event.target.value }))}
+              />
+              <input
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                placeholder="Profile ID"
+                value={projectForm.profileId}
+                onChange={(event) =>
+                  setProjectForm((current) => ({ ...current, profileId: event.target.value }))
+                }
               />
               <textarea
                 rows={3}
-                className="md:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
-                placeholder="Description"
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                placeholder="Description (PT)"
                 value={projectForm.description}
                 onChange={(event) =>
                   setProjectForm((current) => ({ ...current, description: event.target.value }))
                 }
               />
+              <textarea
+                rows={3}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                placeholder="Description (EN)"
+                value={projectForm.descriptionEn}
+                onChange={(event) =>
+                  setProjectForm((current) => ({ ...current, descriptionEn: event.target.value }))
+                }
+              />
+              <textarea
+                rows={2}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                placeholder="Short description (PT)"
+                value={projectForm.shortDescription}
+                onChange={(event) =>
+                  setProjectForm((current) => ({ ...current, shortDescription: event.target.value }))
+                }
+              />
+              <textarea
+                rows={2}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                placeholder="Short description (EN)"
+                value={projectForm.shortDescriptionEn}
+                onChange={(event) =>
+                  setProjectForm((current) => ({ ...current, shortDescriptionEn: event.target.value }))
+                }
+              />
+              <textarea
+                rows={3}
+                className="md:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
+                placeholder="Architecture notes"
+                value={projectForm.architectureNotes}
+                onChange={(event) =>
+                  setProjectForm((current) => ({ ...current, architectureNotes: event.target.value }))
+                }
+              />
+              <label className="md:col-span-2 inline-flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={projectForm.isFeatured}
+                  onChange={(event) =>
+                    setProjectForm((current) => ({ ...current, isFeatured: event.target.checked }))
+                  }
+                />
+                Featured project
+              </label>
               <input
                 className="md:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
                 placeholder="Tech stack (comma separated)"

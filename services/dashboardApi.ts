@@ -26,6 +26,11 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const dashboardApi = {
+  getAuthStatus: () =>
+    request<{ authenticated: boolean; instance_url: string | null; updatedAt: unknown }>(
+      buildApiUrl("/authStatus")
+    ),
+
   getProfile: () => request<Profile>(buildApiUrl("/profileApi")),
   saveProfile: (payload: Profile) =>
     request<Profile>(buildApiUrl("/profileApi"), {

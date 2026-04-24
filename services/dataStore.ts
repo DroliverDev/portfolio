@@ -6,10 +6,21 @@ const dbPath = path.join(process.cwd(), "data", "dashboard-db.json");
 
 const defaultData: DashboardData = {
   profile: {
+    id: "",
     name: "Alex Oliveira",
     title: "Salesforce Developer",
-    summary: "Building scalable Salesforce and frontend solutions with strong product focus.",
-    imageUrl: "/profile.webp",
+    titleEn: "Salesforce Developer",
+    bio: "Building scalable Salesforce and frontend solutions with strong product focus.",
+    bioEn: "Building scalable Salesforce and frontend solutions with strong product focus.",
+    profileImageUrl: "/profile.webp",
+    linkedInUrl: "",
+    githubUrl: "",
+    trailheadUrl: "",
+    email: "",
+    phone: "",
+    whatsappPhone: "",
+    yearsExperience: 0,
+    location: "",
   },
   skills: [],
   projects: [],
