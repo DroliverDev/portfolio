@@ -10,6 +10,7 @@ import {
   LogOut,
   RefreshCcw,
   Save,
+  ShieldCheck,
   UserCircle2,
 } from "lucide-react";
 import { auth } from "@/lib/firebase";
@@ -401,6 +402,20 @@ export default function DashboardPage() {
           <p className="mt-1 text-xs font-medium text-slate-600">
             {dirtyCount > 0 ? `${dirtyCount} secoes com alteracoes pendentes` : "Sem alteracoes pendentes"}
           </p>
+
+          <button
+            type="button"
+            onClick={() => {
+              const loginUrl =
+                process.env.NEXT_PUBLIC_SALESFORCE_LOGIN_URL ||
+                "https://us-central1-ict-digital.cloudfunctions.net/authLogin";
+              window.location.href = loginUrl;
+            }}
+            className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-[#001540] hover:text-[#001540]"
+          >
+            <ShieldCheck size={15} />
+            Conectar Salesforce
+          </button>
 
           <nav className="mt-4 space-y-2">
             {sections.map((section) => {

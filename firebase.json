@@ -1,31 +1,44 @@
 {
+  "functions": {
+    "source": "functions"
+  },
   "hosting": {
     "site": "droliverdev",
     "public": "out",
+    "cleanUrls": true,
     "ignore": [
       "firebase.json",
       "**/.*",
       "**/node_modules/**"
     ],
-    "cleanUrls": true,
-    "headers": [
+    "rewrites": [
       {
-        "source": "**/*.@(js|css)",
-        "headers": [
-          {
-            "key": "Cache-Control",
-            "value": "public,max-age=31536000,immutable"
-          }
-        ]
+        "source": "/api/profile",
+        "function": "profileApi"
       },
       {
-        "source": "**/*.@(png|jpg|jpeg|webp|svg|gif|ico|woff2)",
-        "headers": [
-          {
-            "key": "Cache-Control",
-            "value": "public,max-age=31536000,immutable"
-          }
-        ]
+        "source": "/api/skills",
+        "function": "skillsApi"
+      },
+      {
+        "source": "/api/projects",
+        "function": "projectsApi"
+      },
+      {
+        "source": "/auth/login",
+        "function": "authLogin"
+      },
+      {
+        "source": "/auth/callback",
+        "function": "authCallback"
+      },
+      {
+        "source": "/auth/refresh",
+        "function": "authRefresh"
+      },
+      {
+        "source": "/auth/status",
+        "function": "authStatus"
       }
     ]
   }

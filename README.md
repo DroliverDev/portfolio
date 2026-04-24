@@ -1,36 +1,67 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Portfolio + Firebase (Hosting and Functions)
 
-## Getting Started
+## Architecture
 
-First, run the development server:
+- Frontend: Next.js App Router UI and dashboard pages
+- Backend: Firebase Functions in `functions/` for Salesforce OAuth
+- Data layer used by dashboard: App routes in `app/api/*` backed by local JSON datastore
+
+## Project Layout
+
+- `app/` UI pages and app API routes
+- `components/` reusable UI components
+- `data/` local persisted dashboard data
+- `functions/` Firebase backend functions
+- `public/` static assets
+- `firebase.json` Firebase deploy configuration
+- `.firebaserc` Firebase project alias configuration
+
+## Environment Variables
+
+Frontend-safe variables only in `.env`:
+
+- `NEXT_PUBLIC_FIREBASE_*`
+- `NEXT_PUBLIC_SALESFORCE_LOGIN_URL`
+
+Never put Salesforce secrets in frontend `.env`.
+Use Firebase Functions config:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+firebase functions:config:set salesforce.client_id="..."
+firebase functions:config:set salesforce.client_secret="..."
+firebase functions:config:set salesforce.redirect_uri="https://us-central1-<project-id>.cloudfunctions.net/authCallback"
+firebase functions:config:set salesforce.login_url="https://login.salesforce.com"
+firebase functions:config:set salesforce.frontend_redirect="https://<frontend-domain>/dashboard"
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Run
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm install
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Deploy
 
-## Learn More
+Functions only:
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm run deploy:functions
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Hosting only:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+npm run deploy:hosting
+```
 
-## Deploy on Vercel
+## Git Cleanup (one-time if artifacts were tracked)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+git rm -r --cached .firebase
+git rm -r --cached node_modules
+git rm -r --cached dist
+git rm -r --cached build
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Then commit `.gitignore` updates.

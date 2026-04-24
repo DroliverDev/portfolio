@@ -1,5 +1,13 @@
 import type { Profile, Project, Skill } from "@/types/dashboard";
 
+const DASHBOARD_API_BASE_URL =
+  process.env.NEXT_PUBLIC_DASHBOARD_API_BASE_URL ||
+  "https://us-central1-ict-digital.cloudfunctions.net";
+
+function buildApiUrl(path: string) {
+  return `${DASHBOARD_API_BASE_URL}${path}`;
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...options,
@@ -18,43 +26,43 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 export const dashboardApi = {
-  getProfile: () => request<Profile>("/api/profile"),
+  getProfile: () => request<Profile>(buildApiUrl("/profileApi")),
   saveProfile: (payload: Profile) =>
-    request<Profile>("/api/profile", {
+    request<Profile>(buildApiUrl("/profileApi"), {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
 
-  getSkills: () => request<Skill[]>("/api/skills"),
+  getSkills: () => request<Skill[]>(buildApiUrl("/skillsApi")),
   createSkill: (payload: Skill) =>
-    request<Skill>("/api/skills", {
+    request<Skill>(buildApiUrl("/skillsApi"), {
       method: "POST",
       body: JSON.stringify(payload),
     }),
   updateSkill: (payload: Partial<Skill> & { id: string }) =>
-    request<Skill>("/api/skills", {
+    request<Skill>(buildApiUrl("/skillsApi"), {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
   deleteSkill: (id: string) =>
-    request<{ id: string }>("/api/skills", {
+    request<{ id: string }>(buildApiUrl("/skillsApi"), {
       method: "DELETE",
       body: JSON.stringify({ id }),
     }),
 
-  getProjects: () => request<Project[]>("/api/projects"),
+  getProjects: () => request<Project[]>(buildApiUrl("/projectsApi")),
   createProject: (payload: Project) =>
-    request<Project>("/api/projects", {
+    request<Project>(buildApiUrl("/projectsApi"), {
       method: "POST",
       body: JSON.stringify(payload),
     }),
   updateProject: (payload: Partial<Project> & { id: string }) =>
-    request<Project>("/api/projects", {
+    request<Project>(buildApiUrl("/projectsApi"), {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
   deleteProject: (id: string) =>
-    request<{ id: string }>("/api/projects", {
+    request<{ id: string }>(buildApiUrl("/projectsApi"), {
       method: "DELETE",
       body: JSON.stringify({ id }),
     }),

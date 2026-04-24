@@ -9,6 +9,7 @@ type HeroSectionProps = {
     name: string;
     title: Record<Language, string>;
     summary: Record<Language, string>;
+    imageUrl?: string;
     cta: {
       viewProjects: Record<Language, string>;
       contact: Record<Language, string>;
@@ -100,7 +101,7 @@ export function HeroSection({
           <div className="absolute inset-0 -z-10 translate-x-5 translate-y-5 rounded-[2.25rem] bg-gradient-to-br from-[#e8f0f7]/70 to-slate-200/50 blur-sm" />
           <div className="relative overflow-hidden rounded-[2.25rem] border border-white/70 bg-white p-3 shadow-xl shadow-slate-300/40">
             <Image
-              src="/profile.webp"
+              src={profile.imageUrl || "/profile.webp"}
               alt="Profile photo"
               width={520}
               height={520}

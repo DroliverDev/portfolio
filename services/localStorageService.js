@@ -1,14 +1,32 @@
+import { portfolioData } from "@/data/portfolio-data";
+
 const STORAGE_KEY = "portfolio-dashboard-local-v1";
 
 const defaultData = {
   profile: {
-    name: "",
-    title: "",
-    summary: "",
-    imageUrl: "",
+    name: portfolioData.profile.name,
+    title: portfolioData.profile.title.pt,
+    summary: portfolioData.profile.summary.pt,
+    imageUrl: "/profile.webp",
   },
-  skills: [],
-  projects: [],
+  skills: portfolioData.skillGroups.flatMap((group) =>
+    group.skills.map((skill, index) => ({
+      id: `seed-${group.key}-${index}`,
+      name: skill.name,
+      name_en: skill.name,
+      level: skill.level,
+      category: group.title.pt,
+    }))
+  ),
+  projects: portfolioData.projects.map((project) => ({
+    id: project.id,
+    name: project.name,
+    description: project.description.pt,
+    techStack: project.tech,
+    imageUrl: project.image,
+    githubUrl: project.githubUrl,
+    liveUrl: project.projectUrl,
+  })),
   dirty: {
     profile: false,
     skills: false,
