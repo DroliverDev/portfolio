@@ -6,42 +6,30 @@ admin.initializeApp();
 const db = admin.firestore();
 
 const TOKEN_DOC_PATH = "auth/salesforce";
-const DASHBOARD_DOC_PATH = "dashboard/content";
-
-const DEFAULT_DASHBOARD_DATA = {
-  profile: {
-    name: "Alex Oliveira",
-    title: "Salesforce Developer",
-    summary: "Building scalable Salesforce and frontend solutions with strong product focus.",
-    imageUrl: "/profile.webp",
-  },
-  skills: [],
-  projects: [],
-};
 
 function getConfig() {
-  const sf = functions.config().salesforce || {};
-
   const config = {
-    clientId: sf.client_id,
-    clientSecret: sf.client_secret,
-    redirectUri: sf.redirect_uri,
-    loginUrl: sf.login_url,
-    frontendRedirect: sf.frontend_redirect || "http://localhost:3000/dashboard",
+    clientId: process.env.SALESFORCE_CLIENT_ID,
+    clientSecret: process.env.SALESFORCE_CLIENT_SECRET,
+    redirectUri: process.env.SALESFORCE_REDIRECT_URI,
+    loginUrl: process.env.SALESFORCE_LOGIN_URL || "https://login.salesforce.com",
+    frontendRedirect:
+      process.env.SALESFORCE_FRONTEND_REDIRECT || "http://localhost:3000/dashboard",
   };
 
-  const required = ["clientId", "clientSecret", "redirectUri", "loginUrl"];
-  for (const key of required) {
+  const required = {
+    clientId: "SALESFORCE_CLIENT_ID",
+    clientSecret: "SALESFORCE_CLIENT_SECRET",
+    redirectUri: "SALESFORCE_REDIRECT_URI",
+    loginUrl: "SALESFORCE_LOGIN_URL",
+  };
+  for (const [key, envName] of Object.entries(required)) {
     if (!config[key]) {
-      throw new Error(`Missing Firebase config: salesforce.${toSnakeCase(key)}`);
+      throw new Error(`Missing environment variable: ${envName}`);
     }
   }
 
   return config;
-}
-
-function toSnakeCase(value) {
-  return value.replace(/[A-Z]/g, (char) => `_${char.toLowerCase()}`);
 }
 
 function createState() {
@@ -67,6 +55,39 @@ function clearStateCookie(res) {
   });
 }
 
+function readCookie(req, key) {
+  const cookieHeader = req.get("cookie") || "";
+  if (!cookieHeader) {
+    return undefined;
+  }
+
+  for (const pair of cookieHeader.split(";")) {
+    const trimmed = pair.trim();
+    if (!trimmed) {
+      continue;
+    }
+
+    const separatorIndex = trimmed.indexOf("=");
+    if (separatorIndex === -1) {
+      continue;
+    }
+
+    const name = trimmed.slice(0, separatorIndex).trim();
+    if (name !== key) {
+      continue;
+    }
+
+    const rawValue = trimmed.slice(separatorIndex + 1);
+    try {
+      return decodeURIComponent(rawValue);
+    } catch {
+      return rawValue;
+    }
+  }
+
+  return undefined;
+}
+
 async function saveTokenData(tokenData) {
   await db.doc(TOKEN_DOC_PATH).set(
     {
@@ -82,31 +103,172 @@ async function readTokenData() {
   return snapshot.exists ? snapshot.data() : null;
 }
 
-async function readDashboardData() {
-  const snapshot = await db.doc(DASHBOARD_DOC_PATH).get();
-  if (!snapshot.exists) {
-    return { ...DEFAULT_DASHBOARD_DATA };
+function getDataApiConfig() {
+  const baseUrl = process.env.SALESFORCE_URL_BASE;
+  const config = {
+    baseUrl,
+    profileApiPath: process.env.SALESFORCE_PROFILE_API_URL,
+    skillsApiPath: process.env.SALESFORCE_SKILLS_API_URL,
+    projectsApiPath: process.env.SALESFORCE_PROJECTS_API_URL,
+  };
+
+  const required = {
+    baseUrl: "SALESFORCE_URL_BASE",
+    profileApiPath: "SALESFORCE_PROFILE_API_URL",
+    skillsApiPath: "SALESFORCE_SKILLS_API_URL",
+    projectsApiPath: "SALESFORCE_PROJECTS_API_URL",
+  };
+
+  for (const [key, envName] of Object.entries(required)) {
+    if (!config[key]) {
+      throw new Error(`Missing environment variable: ${envName}`);
+    }
   }
 
-  const raw = snapshot.data() || {};
-  return {
-    profile: {
-      ...DEFAULT_DASHBOARD_DATA.profile,
-      ...(raw.profile || {}),
+  return config;
+}
+
+function composeSalesforceUrl(baseUrl, pathOrUrl) {
+  if (/^https?:\/\//i.test(pathOrUrl)) {
+    return pathOrUrl;
+  }
+
+  const sanitizedBase = baseUrl.replace(/\/+$/, "");
+  const sanitizedPath = pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`;
+  return `${sanitizedBase}${sanitizedPath}`;
+}
+
+function mergeUrlWithQuery(baseUrl, req) {
+  const url = new URL(baseUrl);
+  const query = req.query || {};
+
+  for (const [key, value] of Object.entries(query)) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== undefined && item !== null) {
+          url.searchParams.append(key, String(item));
+        }
+      }
+      continue;
+    }
+
+    if (value !== undefined && value !== null) {
+      url.searchParams.set(key, String(value));
+    }
+  }
+
+  return url.toString();
+}
+
+async function parseResponseBody(response) {
+  if (response.status === 204) {
+    return {};
+  }
+
+  const text = await response.text();
+  if (!text) {
+    return {};
+  }
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { raw: text };
+  }
+}
+
+async function refreshAccessToken() {
+  const { clientId, clientSecret, loginUrl } = getConfig();
+  const tokenData = await readTokenData();
+
+  if (!tokenData?.refresh_token) {
+    throw new Error("No refresh token stored");
+  }
+
+  const tokenResponse = await requestToken(
+    {
+      grant_type: "refresh_token",
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: tokenData.refresh_token,
     },
-    skills: Array.isArray(raw.skills) ? raw.skills : [],
-    projects: Array.isArray(raw.projects) ? raw.projects : [],
+    loginUrl
+  );
+
+  const nextTokenData = {
+    access_token: tokenResponse.access_token,
+    refresh_token: tokenData.refresh_token,
+    instance_url: tokenResponse.instance_url || tokenData.instance_url,
+    id_url: tokenResponse.id || tokenData.id_url,
+  };
+
+  await saveTokenData(nextTokenData);
+  return nextTokenData;
+}
+
+async function requestSalesforceApi({ url, method, body, retryOnUnauthorized = true }) {
+  const tokenData = await readTokenData();
+  const accessToken = tokenData?.access_token;
+
+  if (!accessToken) {
+    throw new Error("Not authenticated with Salesforce. Run /auth/login first.");
+  }
+
+  const hasBody = body !== undefined && body !== null;
+  const response = await fetch(url, {
+    method,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(hasBody ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(hasBody ? { body: JSON.stringify(body) } : {}),
+  });
+
+  if (response.status === 401 && retryOnUnauthorized) {
+    await refreshAccessToken();
+    return requestSalesforceApi({
+      url,
+      method,
+      body,
+      retryOnUnauthorized: false,
+    });
+  }
+
+  const parsedBody = await parseResponseBody(response);
+  if (!response.ok) {
+    const details = typeof parsedBody === "object" ? JSON.stringify(parsedBody) : String(parsedBody);
+    throw new Error(`Salesforce API request failed (${response.status}): ${details}`);
+  }
+
+  return {
+    status: response.status,
+    body: parsedBody,
   };
 }
 
-async function writeDashboardData(nextData) {
-  await db.doc(DASHBOARD_DOC_PATH).set(
-    {
-      ...nextData,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    },
-    { merge: true }
-  );
+async function proxySalesforceEndpoint(req, res, targetUrl) {
+  if (allowCors(req, res)) {
+    return;
+  }
+
+  const allowedMethods = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
+  if (!allowedMethods.has(req.method)) {
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+
+  try {
+    const url = mergeUrlWithQuery(targetUrl, req);
+    const payload = req.method === "GET" ? undefined : await safeJson(req);
+    const result = await requestSalesforceApi({
+      url,
+      method: req.method,
+      body: payload,
+    });
+
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    return jsonError(res, 500, error);
+  }
 }
 
 function jsonError(res, status, error) {
@@ -186,12 +348,13 @@ exports.authCallback = functions.https.onRequest(async (req, res) => {
     const { clientId, clientSecret, redirectUri, loginUrl, frontendRedirect } = getConfig();
     const code = req.query.code;
     const state = req.query.state;
+    const stateFromCookie = readCookie(req, "sf_oauth_state");
 
     if (!code || typeof code !== "string") {
       return res.status(400).json({ error: "Missing OAuth code" });
     }
 
-    if (!state || typeof state !== "string" || req.cookies.sf_oauth_state !== state) {
+    if (!state || typeof state !== "string" || stateFromCookie !== state) {
       return res.status(400).json({ error: "Invalid OAuth state" });
     }
 
@@ -222,29 +385,7 @@ exports.authCallback = functions.https.onRequest(async (req, res) => {
 
 exports.authRefresh = functions.https.onRequest(async (req, res) => {
   try {
-    const { clientId, clientSecret, loginUrl } = getConfig();
-    const tokenData = await readTokenData();
-
-    if (!tokenData?.refresh_token) {
-      return res.status(401).json({ error: "No refresh token stored" });
-    }
-
-    const tokenResponse = await requestToken(
-      {
-        grant_type: "refresh_token",
-        client_id: clientId,
-        client_secret: clientSecret,
-        refresh_token: tokenData.refresh_token,
-      },
-      loginUrl
-    );
-
-    await saveTokenData({
-      access_token: tokenResponse.access_token,
-      refresh_token: tokenData.refresh_token,
-      instance_url: tokenResponse.instance_url || tokenData.instance_url,
-      id_url: tokenResponse.id || tokenData.id_url,
-    });
+    await refreshAccessToken();
 
     return res.status(200).json({ ok: true });
   } catch (error) {
@@ -268,152 +409,19 @@ exports.authStatus = functions.https.onRequest(async (_req, res) => {
 });
 
 exports.profileApi = functions.https.onRequest(async (req, res) => {
-  if (allowCors(req, res)) {
-    return;
-  }
-
-  try {
-    if (req.method === "GET") {
-      const data = await readDashboardData();
-      return res.status(200).json(data.profile);
-    }
-
-    if (req.method === "POST") {
-      const payload = await safeJson(req);
-      const data = await readDashboardData();
-      const nextData = { ...data, profile: payload };
-      await writeDashboardData(nextData);
-      return res.status(201).json(payload);
-    }
-
-    if (req.method === "PUT") {
-      const patch = await safeJson(req);
-      const data = await readDashboardData();
-      const updated = { ...data.profile, ...patch };
-      await writeDashboardData({ ...data, profile: updated });
-      return res.status(200).json(updated);
-    }
-
-    if (req.method === "DELETE") {
-      const data = await readDashboardData();
-      await writeDashboardData({ ...data, profile: DEFAULT_DASHBOARD_DATA.profile });
-      return res.status(200).json(DEFAULT_DASHBOARD_DATA.profile);
-    }
-
-    return res.status(405).json({ error: "Method not allowed" });
-  } catch (error) {
-    return jsonError(res, 500, error);
-  }
+  const { baseUrl, profileApiPath } = getDataApiConfig();
+  const profileApiUrl = composeSalesforceUrl(baseUrl, profileApiPath);
+  return proxySalesforceEndpoint(req, res, profileApiUrl);
 });
 
 exports.skillsApi = functions.https.onRequest(async (req, res) => {
-  if (allowCors(req, res)) {
-    return;
-  }
-
-  try {
-    if (req.method === "GET") {
-      const data = await readDashboardData();
-      return res.status(200).json(data.skills);
-    }
-
-    if (req.method === "POST") {
-      const payload = await safeJson(req);
-      if (!payload.id || !payload.name || !payload.name_en || !payload.category) {
-        return res.status(400).json({ error: "Invalid skill payload" });
-      }
-
-      const data = await readDashboardData();
-      const nextSkills = [payload, ...data.skills];
-      await writeDashboardData({ ...data, skills: nextSkills });
-      return res.status(201).json(payload);
-    }
-
-    if (req.method === "PUT") {
-      const payload = await safeJson(req);
-      if (!payload.id) {
-        return res.status(400).json({ error: "Skill id is required" });
-      }
-
-      const data = await readDashboardData();
-      const nextSkills = data.skills.map((skill) =>
-        skill.id === payload.id ? { ...skill, ...payload } : skill
-      );
-      await writeDashboardData({ ...data, skills: nextSkills });
-      const updated = nextSkills.find((skill) => skill.id === payload.id) || null;
-      return res.status(200).json(updated);
-    }
-
-    if (req.method === "DELETE") {
-      const payload = await safeJson(req);
-      if (!payload.id) {
-        return res.status(400).json({ error: "Skill id is required" });
-      }
-
-      const data = await readDashboardData();
-      const nextSkills = data.skills.filter((skill) => skill.id !== payload.id);
-      await writeDashboardData({ ...data, skills: nextSkills });
-      return res.status(200).json({ id: payload.id });
-    }
-
-    return res.status(405).json({ error: "Method not allowed" });
-  } catch (error) {
-    return jsonError(res, 500, error);
-  }
+  const { baseUrl, skillsApiPath } = getDataApiConfig();
+  const skillsApiUrl = composeSalesforceUrl(baseUrl, skillsApiPath);
+  return proxySalesforceEndpoint(req, res, skillsApiUrl);
 });
 
 exports.projectsApi = functions.https.onRequest(async (req, res) => {
-  if (allowCors(req, res)) {
-    return;
-  }
-
-  try {
-    if (req.method === "GET") {
-      const data = await readDashboardData();
-      return res.status(200).json(data.projects);
-    }
-
-    if (req.method === "POST") {
-      const payload = await safeJson(req);
-      if (!payload.id || !payload.name || !payload.description) {
-        return res.status(400).json({ error: "Invalid project payload" });
-      }
-
-      const data = await readDashboardData();
-      const nextProjects = [payload, ...data.projects];
-      await writeDashboardData({ ...data, projects: nextProjects });
-      return res.status(201).json(payload);
-    }
-
-    if (req.method === "PUT") {
-      const payload = await safeJson(req);
-      if (!payload.id) {
-        return res.status(400).json({ error: "Project id is required" });
-      }
-
-      const data = await readDashboardData();
-      const nextProjects = data.projects.map((project) =>
-        project.id === payload.id ? { ...project, ...payload } : project
-      );
-      await writeDashboardData({ ...data, projects: nextProjects });
-      const updated = nextProjects.find((project) => project.id === payload.id) || null;
-      return res.status(200).json(updated);
-    }
-
-    if (req.method === "DELETE") {
-      const payload = await safeJson(req);
-      if (!payload.id) {
-        return res.status(400).json({ error: "Project id is required" });
-      }
-
-      const data = await readDashboardData();
-      const nextProjects = data.projects.filter((project) => project.id !== payload.id);
-      await writeDashboardData({ ...data, projects: nextProjects });
-      return res.status(200).json({ id: payload.id });
-    }
-
-    return res.status(405).json({ error: "Method not allowed" });
-  } catch (error) {
-    return jsonError(res, 500, error);
-  }
+  const { baseUrl, projectsApiPath } = getDataApiConfig();
+  const projectsApiUrl = composeSalesforceUrl(baseUrl, projectsApiPath);
+  return proxySalesforceEndpoint(req, res, projectsApiUrl);
 });

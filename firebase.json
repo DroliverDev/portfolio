@@ -29,7 +29,15 @@
         "function": "authLogin"
       },
       {
+        "source": "/api/auth/login",
+        "function": "authLogin"
+      },
+      {
         "source": "/auth/callback",
+        "function": "authCallback"
+      },
+      {
+        "source": "/api/auth/callback",
         "function": "authCallback"
       },
       {
@@ -37,7 +45,15 @@
         "function": "authRefresh"
       },
       {
+        "source": "/api/auth/refresh",
+        "function": "authRefresh"
+      },
+      {
         "source": "/auth/status",
+        "function": "authStatus"
+      },
+      {
+        "source": "/api/auth/status",
         "function": "authStatus"
       }
     ]
