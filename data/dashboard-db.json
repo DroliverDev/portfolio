@@ -1,0 +1,42 @@
+{
+  "profile": {
+    "name": "Alex Oliveira",
+    "title": "Salesforce Developer",
+    "summary": "Building scalable Salesforce and frontend solutions with strong product focus.",
+    "imageUrl": "/profile.webp"
+  },
+  "skills": [
+    {
+      "id": "skill-apex",
+      "name": "Apex",
+      "name_en": "Apex",
+      "level": 5,
+      "category": "Salesforce"
+    },
+    {
+      "id": "skill-lwc",
+      "name": "LWC",
+      "name_en": "LWC",
+      "level": 5,
+      "category": "Salesforce"
+    },
+    {
+      "id": "skill-react",
+      "name": "React",
+      "name_en": "React",
+      "level": 4,
+      "category": "Frontend"
+    }
+  ],
+  "projects": [
+    {
+      "id": "project-revops",
+      "name": "RevOps Console",
+      "description": "Internal dashboard for commercial operations and KPIs.",
+      "techStack": ["LWC", "Apex", "React"],
+      "imageUrl": "/projects/revops-console.svg",
+      "githubUrl": "#",
+      "liveUrl": "#"
+    }
+  ]
+}
