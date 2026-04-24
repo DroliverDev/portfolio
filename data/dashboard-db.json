@@ -7,36 +7,24 @@
   },
   "skills": [
     {
-      "id": "skill-apex",
-      "name": "Apex",
-      "name_en": "Apex",
-      "level": 5,
-      "category": "Salesforce"
-    },
-    {
-      "id": "skill-lwc",
-      "name": "LWC",
-      "name_en": "LWC",
-      "level": 5,
-      "category": "Salesforce"
-    },
-    {
-      "id": "skill-react",
-      "name": "React",
-      "name_en": "React",
-      "level": 4,
-      "category": "Frontend"
+      "profile": {
+        "id": "",
+        "name": "",
+        "title": "",
+        "titleEn": "",
+        "bio": "",
+        "bioEn": "",
+        "profileImageUrl": "",
+        "linkedInUrl": "",
+        "githubUrl": "",
+        "trailheadUrl": "",
+        "email": "",
+        "phone": "",
+        "whatsappPhone": "",
+        "yearsExperience": 0,
+        "location": ""
+      },
+      "skills": [],
+      "projects": []
     }
   ],
-  "projects": [
-    {
-      "id": "project-revops",
-      "name": "RevOps Console",
-      "description": "Internal dashboard for commercial operations and KPIs.",
-      "techStack": ["LWC", "Apex", "React"],
-      "imageUrl": "/projects/revops-console.svg",
-      "githubUrl": "#",
-      "liveUrl": "#"
-    }
-  ]
-}

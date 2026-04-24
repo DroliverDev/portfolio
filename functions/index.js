@@ -330,6 +330,22 @@ function allowCors(req, res) {
   return false;
 }
 
+async function verifyFirebaseAuth(req, res) {
+  const bearerToken = (req.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!bearerToken) {
+    res.status(401).json({ error: "Missing Firebase token" });
+    return false;
+  }
+
+  try {
+    await admin.auth().verifyIdToken(bearerToken);
+    return true;
+  } catch (error) {
+    res.status(401).json({ error: "Invalid Firebase token", details: error.message });
+    return false;
+  }
+}
+
 async function safeJson(req) {
   if (!req.body) {
     return {};

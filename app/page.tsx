@@ -6,8 +6,9 @@ import { FloatingWhatsApp } from "@/components/FloatingWhatsApp";
 import { HeroSection } from "@/components/HeroSection";
 import { ProjectsSection } from "@/components/ProjectsSection";
 import { SkillsSection } from "@/components/SkillsSection";
-import { type Language, portfolioData } from "@/data/portfolio-data";
+import { type Language, portfolioUiText } from "@/data/portfolio-data";
 import { dashboardApi } from "@/services/dashboardApi";
+import { getData, saveData } from "@/services/localStorageService";
 import type { Profile, Project as DashboardProject, Skill as DashboardSkill } from "@/types/dashboard";
 
 function SectionDivider() {
@@ -36,6 +37,21 @@ export default function Home() {
     let active = true;
 
     async function loadSections() {
+      const cached = getData();
+      const hasCachedData =
+        Boolean(cached.profile?.name) || cached.skills.length > 0 || cached.projects.length > 0;
+
+      if (hasCachedData) {
+        if (!active) {
+          return;
+        }
+
+        setProfile(cached.profile);
+        setSkills(cached.skills);
+        setProjects(cached.projects);
+        return;
+      }
+
       try {
         const [profileResponse, skillsResponse, projectsResponse] = await Promise.all([
           dashboardApi.getProfile(),
@@ -50,14 +66,23 @@ export default function Home() {
         setProfile(profileResponse);
         setSkills(skillsResponse);
         setProjects(projectsResponse);
+
+        saveData({
+          ...cached,
+          profile: profileResponse,
+          skills: skillsResponse,
+          projects: projectsResponse,
+          dirty: { profile: false, skills: false, projects: false },
+          lastSyncedAt: new Date().toISOString(),
+        });
       } catch {
         if (!active) {
           return;
         }
 
-        setProfile(null);
-        setSkills(null);
-        setProjects(null);
+        setProfile(cached.profile);
+        setSkills(cached.skills);
+        setProjects(cached.projects);
       }
     }
 
@@ -69,38 +94,44 @@ export default function Home() {
   }, []);
 
   const publicProfile = useMemo(() => {
-    if (!profile) {
-      return portfolioData.profile;
-    }
+    const source = profile ?? {
+      name: "",
+      title: "",
+      titleEn: "",
+      bio: "",
+      bioEn: "",
+      profileImageUrl: "",
+    };
 
     return {
-      ...portfolioData.profile,
-      name: profile.name || portfolioData.profile.name,
+      name: source.name || "",
       title: {
-        pt: profile.title || portfolioData.profile.title.pt,
-        en: profile.titleEn || portfolioData.profile.title.en,
+        pt: source.title || "",
+        en: source.titleEn || source.title || "",
       },
       summary: {
-        pt: profile.bio || portfolioData.profile.summary.pt,
-        en: profile.bioEn || portfolioData.profile.summary.en,
+        pt: source.bio || "",
+        en: source.bioEn || source.bio || "",
       },
-      imageUrl: profile.profileImageUrl || "/profile.webp",
+      imageUrl: source.profileImageUrl || "/profile.webp",
+      cta: portfolioUiText.cta,
     };
   }, [profile]);
 
   const publicSkillGroups = useMemo(() => {
-    if (!skills || skills.length === 0) {
-      return portfolioData.skillGroups;
+    const sourceSkills = Array.isArray(skills) ? skills : [];
+    if (sourceSkills.length === 0) {
+      return [];
     }
 
-    const grouped = skills.reduce<Record<string, DashboardSkill[]>>((accumulator, skill) => {
-      const key = skill.category.trim() || "Other";
+    const grouped = sourceSkills.reduce<Record<string, DashboardSkill[]>>((accumulator, skill) => {
+      const key = (skill.category || "").trim() || "Other";
       accumulator[key] = accumulator[key] ? [...accumulator[key], skill] : [skill];
       return accumulator;
     }, {});
 
     return Object.entries(grouped).map(([category, items]) => ({
-      key: category.toLowerCase().replace(/\s+/g, "-") as "salesforce" | "frontend" | "tools",
+      key: category.toLowerCase().replace(/\s+/g, "-"),
       title: {
         pt: category,
         en: category,
@@ -119,14 +150,15 @@ export default function Home() {
   }, [language, skills]);
 
   const publicProjects = useMemo(() => {
-    if (!projects || projects.length === 0) {
-      return portfolioData.projects;
+    const sourceProjects = Array.isArray(projects) ? projects : [];
+    if (sourceProjects.length === 0) {
+      return [];
     }
 
-    return projects.map((project) => ({
+    return sourceProjects.map((project) => ({
       id: project.id,
       name: language === "en" ? project.nameEn || project.name : project.name,
-      image: project.imageUrl || "/projects/revops-console.svg",
+      image: project.imageUrl || "/profile.webp",
       description: {
         pt: project.description,
         en: project.descriptionEn || project.description,
@@ -145,7 +177,7 @@ export default function Home() {
             language={language}
             onLanguageChange={setLanguage}
             profile={publicProfile}
-            languageLabel={portfolioData.labels.languageSwitcher}
+            languageLabel={portfolioUiText.labels.languageSwitcher}
           />
         </FadeInSection>
 
@@ -154,7 +186,7 @@ export default function Home() {
         <FadeInSection>
           <SkillsSection
             language={language}
-            sectionTitle={portfolioData.labels.skillsSection[language]}
+            sectionTitle={portfolioUiText.labels.skillsSection[language]}
             groups={publicSkillGroups}
           />
         </FadeInSection>
@@ -164,20 +196,22 @@ export default function Home() {
         <FadeInSection>
           <ProjectsSection
             language={language}
-            title={portfolioData.labels.projectsSection[language]}
-            viewProjectLabel={portfolioData.labels.viewProject[language]}
+            title={portfolioUiText.labels.projectsSection[language]}
+            viewProjectLabel={portfolioUiText.labels.viewProject[language]}
             projects={publicProjects}
           />
         </FadeInSection>
       </main>
 
-      <FloatingWhatsApp
-        language={language}
-        phoneNumber={portfolioData.whatsapp.number}
-        sendLabel={portfolioData.labels.send[language]}
-        placeholder={portfolioData.labels.whatsappPlaceholder[language]}
-        defaultMessage={portfolioData.labels.whatsappIntro[language]}
-      />
+      {profile?.whatsappPhone ? (
+        <FloatingWhatsApp
+          language={language}
+          phoneNumber={profile.whatsappPhone}
+          sendLabel={portfolioUiText.labels.send[language]}
+          placeholder={portfolioUiText.labels.whatsappPlaceholder[language]}
+          defaultMessage={portfolioUiText.labels.whatsappIntro[language]}
+        />
+      ) : null}
     </div>
   );
 }

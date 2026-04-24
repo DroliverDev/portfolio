@@ -1,53 +1,55 @@
-import { portfolioData } from "@/data/portfolio-data";
-
 const STORAGE_KEY = "portfolio-dashboard-local-v1";
 
+const PROFILE_TEMPLATE = {
+  id: "",
+  name: "",
+  title: "",
+  titleEn: "",
+  bio: "",
+  bioEn: "",
+  profileImageUrl: "",
+  linkedInUrl: "",
+  githubUrl: "",
+  trailheadUrl: "",
+  email: "",
+  phone: "",
+  whatsappPhone: "",
+  yearsExperience: 0,
+  location: "",
+};
+
+const SKILL_TEMPLATE = {
+  id: "",
+  name: "",
+  nameEn: "",
+  level: "",
+  category: "",
+  profileId: "",
+  displayOrder: 0,
+};
+
+const PROJECT_TEMPLATE = {
+  id: "",
+  name: "",
+  nameEn: "",
+  description: "",
+  descriptionEn: "",
+  shortDescription: "",
+  shortDescriptionEn: "",
+  slug: "",
+  architectureNotes: "",
+  techStack: [],
+  imageUrl: "",
+  githubUrl: "",
+  projectUrl: "",
+  isFeatured: false,
+  profileId: "",
+};
+
 const defaultData = {
-  profile: {
-    id: "",
-    name: portfolioData.profile.name,
-    title: portfolioData.profile.title.pt,
-    titleEn: portfolioData.profile.title.en,
-    bio: portfolioData.profile.summary.pt,
-    bioEn: portfolioData.profile.summary.en,
-    profileImageUrl: "/profile.webp",
-    linkedInUrl: "",
-    githubUrl: "",
-    trailheadUrl: "",
-    email: "",
-    phone: "",
-    whatsappPhone: portfolioData.whatsapp.number,
-    yearsExperience: 0,
-    location: "",
-  },
-  skills: portfolioData.skillGroups.flatMap((group) =>
-    group.skills.map((skill, index) => ({
-      id: `seed-${group.key}-${index}`,
-      name: skill.name,
-      nameEn: skill.name,
-      level: String(skill.level),
-      category: group.title.pt,
-      profileId: "",
-      displayOrder: index,
-    }))
-  ),
-  projects: portfolioData.projects.map((project) => ({
-    id: project.id,
-    name: project.name,
-    nameEn: project.name,
-    description: project.description.pt,
-    descriptionEn: project.description.en,
-    shortDescription: project.description.pt,
-    shortDescriptionEn: project.description.en,
-    slug: project.id,
-    architectureNotes: "",
-    techStack: project.tech,
-    imageUrl: project.image,
-    githubUrl: project.githubUrl,
-    projectUrl: project.projectUrl,
-    isFeatured: false,
-    profileId: "",
-  })),
+  profile: PROFILE_TEMPLATE,
+  skills: [],
+  projects: [],
   dirty: {
     profile: false,
     skills: false,
@@ -62,31 +64,34 @@ function isBrowser() {
 
 function normalizeData(input) {
   const source = input || {};
-  const sourceProfile = source.profile || {};
+  const sourceProfile = source.profile && typeof source.profile === "object" ? source.profile : {};
   const sourceSkills = Array.isArray(source.skills) ? source.skills : [];
   const sourceProjects = Array.isArray(source.projects) ? source.projects : [];
+
+  // Ensure skills items are valid objects before mapping
+  const validSkills = sourceSkills.filter((s) => s && typeof s === "object");
+  const validProjects = sourceProjects.filter((p) => p && typeof p === "object");
 
   return {
     ...defaultData,
     ...source,
     profile: {
-      ...defaultData.profile,
+      ...PROFILE_TEMPLATE,
       ...sourceProfile,
-      bio: sourceProfile.bio || sourceProfile.summary || defaultData.profile.bio,
-      bioEn: sourceProfile.bioEn || sourceProfile.summary || defaultData.profile.bioEn,
-      profileImageUrl:
-        sourceProfile.profileImageUrl || sourceProfile.imageUrl || defaultData.profile.profileImageUrl,
-      yearsExperience: Number(sourceProfile.yearsExperience || defaultData.profile.yearsExperience) || 0,
+      bio: sourceProfile.bio || sourceProfile.summary || PROFILE_TEMPLATE.bio,
+      bioEn: sourceProfile.bioEn || sourceProfile.summary || PROFILE_TEMPLATE.bioEn,
+      profileImageUrl: sourceProfile.profileImageUrl || sourceProfile.imageUrl || PROFILE_TEMPLATE.profileImageUrl,
+      yearsExperience: Number(sourceProfile.yearsExperience || PROFILE_TEMPLATE.yearsExperience) || 0,
     },
-    skills: sourceSkills.map((skill, index) => ({
-      ...defaultData.skills[0],
+    skills: validSkills.map((skill, index) => ({
+      ...SKILL_TEMPLATE,
       ...skill,
       nameEn: skill.nameEn || skill.name_en || skill.name || "",
       level: String(skill.level ?? ""),
       displayOrder: Number(skill.displayOrder ?? index),
     })),
-    projects: sourceProjects.map((project) => ({
-      ...defaultData.projects[0],
+    projects: validProjects.map((project) => ({
+      ...PROJECT_TEMPLATE,
       ...project,
       nameEn: project.nameEn || project.name || "",
       descriptionEn: project.descriptionEn || project.description || "",
@@ -94,11 +99,15 @@ function normalizeData(input) {
       shortDescriptionEn: project.shortDescriptionEn || project.descriptionEn || project.description || "",
       projectUrl: project.projectUrl || project.liveUrl || "",
       isFeatured: Boolean(project.isFeatured),
-      techStack: Array.isArray(project.techStack) ? project.techStack : [],
+      techStack: Array.isArray(project.techStack)
+        ? project.techStack
+        : Array.isArray(project.tech)
+          ? project.tech
+          : [],
     })),
     dirty: {
       ...defaultData.dirty,
-      ...(source.dirty || {}),
+      ...(source.dirty && typeof source.dirty === "object" ? source.dirty : {}),
     },
     lastSyncedAt: source.lastSyncedAt || null,
   };
