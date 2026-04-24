@@ -3,17 +3,40 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { signOut } from "firebase/auth";
-import { BriefcaseBusiness, FolderKanban, LogOut, Save, UserCircle2 } from "lucide-react";
+import {
+  BriefcaseBusiness,
+  FolderKanban,
+  LoaderCircle,
+  LogOut,
+  RefreshCcw,
+  Save,
+  UserCircle2,
+} from "lucide-react";
 import { auth } from "@/lib/firebase";
 import { SignalBars } from "@/components/dashboard/SignalBars";
 import { Toast } from "@/components/dashboard/Toast";
 import { dashboardApi } from "@/services/dashboardApi";
+import {
+  getData,
+  markDirty,
+  saveData,
+  updateSection,
+} from "@/services/localStorageService";
+import { syncAll, syncProfile, syncProjects, syncSkills } from "@/services/syncService";
 import type { DashboardSection, Profile, Project, Skill } from "@/types/dashboard";
+
+type DirtyFlags = {
+  profile: boolean;
+  skills: boolean;
+  projects: boolean;
+};
 
 export default function DashboardPage() {
   const [activeSection, setActiveSection] = useState<DashboardSection>("profile");
   const [isLoading, setIsLoading] = useState(true);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+
   const [profile, setProfile] = useState<Profile>({
     name: "",
     title: "",
@@ -22,6 +45,8 @@ export default function DashboardPage() {
   });
   const [skills, setSkills] = useState<Skill[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [dirty, setDirty] = useState<DirtyFlags>({ profile: false, skills: false, projects: false });
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const [showSkillModal, setShowSkillModal] = useState(false);
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
@@ -48,45 +73,166 @@ export default function DashboardPage() {
   const [savingProject, setSavingProject] = useState(false);
   const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
-  useEffect(() => {
-    let isMounted = true;
+  function showToast(type: "success" | "error", message: string) {
+    setToast({ type, message });
+    setTimeout(() => setToast(null), 2500);
+  }
 
-    async function loadData() {
-      setIsLoading(true);
+  function hydrateFromStorage() {
+    const local = getData();
+    setProfile(local.profile);
+    setSkills(local.skills);
+    setProjects(local.projects);
+    setDirty(local.dirty as DirtyFlags);
+    setLastSyncedAt(local.lastSyncedAt);
+  }
+
+  function persistWholeState(next: {
+    profile: Profile;
+    skills: Skill[];
+    projects: Project[];
+    dirty: DirtyFlags;
+    lastSyncedAt: string | null;
+  }) {
+    const saved = saveData(next);
+    setProfile(saved.profile);
+    setSkills(saved.skills);
+    setProjects(saved.projects);
+    setDirty(saved.dirty as DirtyFlags);
+    setLastSyncedAt(saved.lastSyncedAt);
+  }
+
+  function updateProfileField<K extends keyof Profile>(field: K, value: Profile[K]) {
+    const nextProfile = { ...profile, [field]: value };
+    updateSection("profile", nextProfile);
+    const next = markDirty("profile");
+
+    setProfile(nextProfile);
+    setDirty(next.dirty as DirtyFlags);
+  }
+
+  useEffect(() => {
+    let active = true;
+
+    async function load() {
+      hydrateFromStorage();
+      setIsLoading(false);
+
+      const cached = getData();
+      const hasCachedData =
+        Boolean(cached.profile.name) || cached.skills.length > 0 || cached.projects.length > 0;
+
+      if (hasCachedData) {
+        return;
+      }
+
       try {
-        const [profileResponse, skillsResponse, projectsResponse] = await Promise.all([
+        const [remoteProfile, remoteSkills, remoteProjects] = await Promise.all([
           dashboardApi.getProfile(),
           dashboardApi.getSkills(),
           dashboardApi.getProjects(),
         ]);
 
-        if (!isMounted) {
+        if (!active) {
           return;
         }
 
-        setProfile(profileResponse);
-        setSkills(skillsResponse);
-        setProjects(projectsResponse);
+        persistWholeState({
+          profile: remoteProfile,
+          skills: remoteSkills,
+          projects: remoteProjects,
+          dirty: { profile: false, skills: false, projects: false },
+          lastSyncedAt: new Date().toISOString(),
+        });
       } catch {
-        showToast("error", "Falha ao carregar dados do dashboard.");
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
+        showToast("error", "Modo offline ativo. Usando dados locais.");
       }
     }
 
-    loadData();
+    load();
 
     return () => {
-      isMounted = false;
+      active = false;
     };
   }, []);
 
-  function showToast(type: "success" | "error", message: string) {
-    setToast({ type, message });
-    setTimeout(() => setToast(null), 2500);
-  }
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
+    await signOut(auth);
+    window.location.href = "/login";
+  };
+
+  const sections = useMemo(
+    () => [
+      { id: "profile" as const, label: "Profile", icon: UserCircle2, dirty: dirty.profile },
+      { id: "skills" as const, label: "Skills", icon: BriefcaseBusiness, dirty: dirty.skills },
+      { id: "projects" as const, label: "Projects", icon: FolderKanban, dirty: dirty.projects },
+    ],
+    [dirty.profile, dirty.projects, dirty.skills]
+  );
+
+  const dirtyCount = Number(dirty.profile) + Number(dirty.skills) + Number(dirty.projects);
+
+  const lastSyncedLabel = useMemo(() => {
+    if (!lastSyncedAt) {
+      return "Last synced: never";
+    }
+
+    const diffMs = Date.now() - new Date(lastSyncedAt).getTime();
+    const minutes = Math.floor(diffMs / 60000);
+
+    if (minutes < 1) {
+      return "Last synced: just now";
+    }
+    if (minutes < 60) {
+      return `Last synced: ${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+    }
+
+    const hours = Math.floor(minutes / 60);
+    return `Last synced: ${hours} hour${hours === 1 ? "" : "s"} ago`;
+  }, [lastSyncedAt]);
+
+  const handleManualSync = async () => {
+    if (isSyncing) {
+      return;
+    }
+
+    try {
+      setIsSyncing(true);
+      const result = await syncAll();
+      setDirty(result.state.dirty as DirtyFlags);
+      setLastSyncedAt(result.state.lastSyncedAt);
+
+      if (result.updatedSections.length === 0) {
+        showToast("success", "Nenhuma alteracao pendente para sincronizar.");
+      } else {
+        showToast("success", `Sincronizado: ${result.updatedSections.join(", ")}.`);
+      }
+    } catch {
+      showToast("error", "Falha de sincronizacao. Alteracoes locais foram mantidas.");
+      hydrateFromStorage();
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const saveProfileChanges = async () => {
+    try {
+      setSavingProfile(true);
+      const result = await syncProfile();
+      if (result.skipped) {
+        showToast("success", "Sem alteracoes pendentes de perfil.");
+      } else {
+        showToast("success", "Perfil sincronizado com sucesso.");
+      }
+      hydrateFromStorage();
+    } catch {
+      showToast("error", "Perfil salvo localmente. Sincronize novamente depois.");
+      hydrateFromStorage();
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   function openCreateSkillModal() {
     setEditingSkill(null);
@@ -104,6 +250,51 @@ export default function DashboardPage() {
     });
     setShowSkillModal(true);
   }
+
+  const submitSkill = async () => {
+    try {
+      setSavingSkill(true);
+      const nextSkill: Skill = editingSkill
+        ? { ...editingSkill, ...skillForm }
+        : { id: `skill-${Date.now()}`, ...skillForm };
+
+      const nextSkills = editingSkill
+        ? skills.map((item) => (item.id === editingSkill.id ? nextSkill : item))
+        : [nextSkill, ...skills];
+
+      updateSection("skills", nextSkills);
+      const dirtyState = markDirty("skills");
+      setSkills(nextSkills);
+      setDirty(dirtyState.dirty as DirtyFlags);
+      setShowSkillModal(false);
+
+      await syncSkills();
+      hydrateFromStorage();
+      showToast("success", editingSkill ? "Skill atualizada." : "Skill criada.");
+    } catch {
+      showToast("error", "Skill salva localmente. Sincronize novamente depois.");
+      hydrateFromStorage();
+    } finally {
+      setSavingSkill(false);
+    }
+  };
+
+  const removeSkill = async (id: string) => {
+    try {
+      const nextSkills = skills.filter((skill) => skill.id !== id);
+      updateSection("skills", nextSkills);
+      const dirtyState = markDirty("skills");
+      setSkills(nextSkills);
+      setDirty(dirtyState.dirty as DirtyFlags);
+
+      await syncSkills();
+      hydrateFromStorage();
+      showToast("success", "Skill removida.");
+    } catch {
+      showToast("error", "Remocao salva localmente. Sincronize novamente depois.");
+      hydrateFromStorage();
+    }
+  };
 
   function openCreateProjectModal() {
     setEditingProject(null);
@@ -131,89 +322,29 @@ export default function DashboardPage() {
     setShowProjectModal(true);
   }
 
-  const handleLogout = async () => {
-    setIsLoggingOut(true);
-    await signOut(auth);
-    window.location.href = "/login";
-  };
-
-  const sections = useMemo(
-    () => [
-      { id: "profile" as const, label: "Profile", icon: UserCircle2 },
-      { id: "skills" as const, label: "Skills", icon: BriefcaseBusiness },
-      { id: "projects" as const, label: "Projects", icon: FolderKanban },
-    ],
-    []
-  );
-
-  const saveProfile = async () => {
-    try {
-      setSavingProfile(true);
-      const updated = await dashboardApi.saveProfile(profile);
-      setProfile(updated);
-      showToast("success", "Perfil atualizado com sucesso.");
-    } catch {
-      showToast("error", "Nao foi possivel salvar o perfil.");
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
-  const submitSkill = async () => {
-    try {
-      setSavingSkill(true);
-      if (editingSkill) {
-        const updated = await dashboardApi.updateSkill({ id: editingSkill.id, ...skillForm });
-        setSkills((current) => current.map((skill) => (skill.id === editingSkill.id ? updated : skill)));
-        showToast("success", "Skill atualizada.");
-      } else {
-        const newSkill: Skill = {
-          id: `skill-${Date.now()}`,
-          ...skillForm,
-        };
-        const created = await dashboardApi.createSkill(newSkill);
-        setSkills((current) => [created, ...current]);
-        showToast("success", "Skill criada com sucesso.");
-      }
-      setShowSkillModal(false);
-    } catch {
-      showToast("error", "Falha ao salvar skill.");
-    } finally {
-      setSavingSkill(false);
-    }
-  };
-
-  const removeSkill = async (id: string) => {
-    try {
-      await dashboardApi.deleteSkill(id);
-      setSkills((current) => current.filter((skill) => skill.id !== id));
-      showToast("success", "Skill removida.");
-    } catch {
-      showToast("error", "Nao foi possivel remover a skill.");
-    }
-  };
-
   const submitProject = async () => {
     try {
       setSavingProject(true);
-      if (editingProject) {
-        const updated = await dashboardApi.updateProject({ id: editingProject.id, ...projectForm });
-        setProjects((current) =>
-          current.map((project) => (project.id === editingProject.id ? updated : project))
-        );
-        showToast("success", "Projeto atualizado.");
-      } else {
-        const newProject: Project = {
-          id: `project-${Date.now()}`,
-          ...projectForm,
-        };
-        const created = await dashboardApi.createProject(newProject);
-        setProjects((current) => [created, ...current]);
-        showToast("success", "Projeto criado.");
-      }
+      const nextProject: Project = editingProject
+        ? { ...editingProject, ...projectForm }
+        : { id: `project-${Date.now()}`, ...projectForm };
+
+      const nextProjects = editingProject
+        ? projects.map((item) => (item.id === editingProject.id ? nextProject : item))
+        : [nextProject, ...projects];
+
+      updateSection("projects", nextProjects);
+      const dirtyState = markDirty("projects");
+      setProjects(nextProjects);
+      setDirty(dirtyState.dirty as DirtyFlags);
       setShowProjectModal(false);
+
+      await syncProjects();
+      hydrateFromStorage();
+      showToast("success", editingProject ? "Projeto atualizado." : "Projeto criado.");
     } catch {
-      showToast("error", "Falha ao salvar projeto.");
+      showToast("error", "Projeto salvo localmente. Sincronize novamente depois.");
+      hydrateFromStorage();
     } finally {
       setSavingProject(false);
     }
@@ -221,11 +352,18 @@ export default function DashboardPage() {
 
   const removeProject = async (id: string) => {
     try {
-      await dashboardApi.deleteProject(id);
-      setProjects((current) => current.filter((project) => project.id !== id));
+      const nextProjects = projects.filter((project) => project.id !== id);
+      updateSection("projects", nextProjects);
+      const dirtyState = markDirty("projects");
+      setProjects(nextProjects);
+      setDirty(dirtyState.dirty as DirtyFlags);
+
+      await syncProjects();
+      hydrateFromStorage();
       showToast("success", "Projeto removido.");
     } catch {
-      showToast("error", "Nao foi possivel remover o projeto.");
+      showToast("error", "Remocao salva localmente. Sincronize novamente depois.");
+      hydrateFromStorage();
     }
   };
 
@@ -243,13 +381,28 @@ export default function DashboardPage() {
 
       <div className="mx-auto grid w-full max-w-7xl gap-6 lg:grid-cols-[280px_1fr]">
         <aside className="h-fit rounded-3xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-300/40">
-          <div className="mb-6 space-y-1">
+          <div className="mb-5 space-y-1">
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#001540]">Area Logada</p>
             <h1 className="text-2xl font-semibold text-slate-900">Dashboard</h1>
-            <p className="text-sm text-slate-600">Gerencie portfolio e conteudo.</p>
+            <p className="text-sm text-slate-600">Modo offline-first com sincronizacao manual.</p>
           </div>
 
-          <nav className="space-y-2">
+          <button
+            type="button"
+            onClick={handleManualSync}
+            disabled={isSyncing}
+            className="mb-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#001540] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#0a2757] disabled:opacity-70"
+          >
+            {isSyncing ? <LoaderCircle size={15} className="animate-spin" /> : <RefreshCcw size={15} />}
+            {isSyncing ? "Sincronizando..." : "Sync with Salesforce"}
+          </button>
+
+          <p className="text-xs font-medium text-slate-600">{lastSyncedLabel}</p>
+          <p className="mt-1 text-xs font-medium text-slate-600">
+            {dirtyCount > 0 ? `${dirtyCount} secoes com alteracoes pendentes` : "Sem alteracoes pendentes"}
+          </p>
+
+          <nav className="mt-4 space-y-2">
             {sections.map((section) => {
               const Icon = section.icon;
               const active = activeSection === section.id;
@@ -259,20 +412,27 @@ export default function DashboardPage() {
                   key={section.id}
                   type="button"
                   onClick={() => setActiveSection(section.id)}
-                  className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold transition ${
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm font-semibold transition ${
                     active
                       ? "bg-[#001540] text-white"
                       : "text-slate-700 hover:bg-slate-100 hover:text-[#001540]"
                   }`}
                 >
-                  <Icon size={16} />
-                  {section.label}
+                  <span className="inline-flex items-center gap-2">
+                    <Icon size={16} />
+                    {section.label}
+                  </span>
+                  {section.dirty ? (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                      dirty
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
           </nav>
 
-          <div className="mt-8 space-y-2">
+          <div className="mt-7 space-y-2">
             <Link href="/" className="block text-sm font-semibold text-[#001540] hover:text-[#0a2757]">
               Voltar ao portfolio
             </Link>
@@ -293,7 +453,7 @@ export default function DashboardPage() {
             <div className="space-y-6">
               <header>
                 <h2 className="text-2xl font-semibold text-slate-900">Profile</h2>
-                <p className="text-sm text-slate-600">Atualize seus dados principais do portfolio.</p>
+                <p className="text-sm text-slate-600">Edite localmente e sincronize quando quiser.</p>
               </header>
 
               <div className="grid gap-4 md:grid-cols-2">
@@ -302,7 +462,7 @@ export default function DashboardPage() {
                   <input
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
                     value={profile.name}
-                    onChange={(event) => setProfile((current) => ({ ...current, name: event.target.value }))}
+                    onChange={(event) => updateProfileField("name", event.target.value)}
                   />
                 </label>
 
@@ -311,38 +471,38 @@ export default function DashboardPage() {
                   <input
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
                     value={profile.title}
-                    onChange={(event) => setProfile((current) => ({ ...current, title: event.target.value }))}
+                    onChange={(event) => updateProfileField("title", event.target.value)}
                   />
                 </label>
               </div>
 
-              <label className="space-y-1 block">
+              <label className="block space-y-1">
                 <span className="text-sm font-medium text-slate-700">Summary</span>
                 <textarea
                   rows={4}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
                   value={profile.summary}
-                  onChange={(event) => setProfile((current) => ({ ...current, summary: event.target.value }))}
+                  onChange={(event) => updateProfileField("summary", event.target.value)}
                 />
               </label>
 
-              <label className="space-y-1 block">
+              <label className="block space-y-1">
                 <span className="text-sm font-medium text-slate-700">Profile image URL</span>
                 <input
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#001540]"
                   value={profile.imageUrl}
-                  onChange={(event) => setProfile((current) => ({ ...current, imageUrl: event.target.value }))}
+                  onChange={(event) => updateProfileField("imageUrl", event.target.value)}
                 />
               </label>
 
               <button
                 type="button"
-                onClick={saveProfile}
+                onClick={saveProfileChanges}
                 disabled={savingProfile}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#001540] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#0a2757] disabled:opacity-70"
               >
                 <Save size={16} />
-                {savingProfile ? "Salvando..." : "Salvar perfil"}
+                {savingProfile ? "Sincronizando..." : "Save + Sync Profile"}
               </button>
             </div>
           ) : null}
@@ -352,7 +512,7 @@ export default function DashboardPage() {
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-2xl font-semibold text-slate-900">Skills</h2>
-                  <p className="text-sm text-slate-600">CRUD completo de skills com nivel e categoria.</p>
+                  <p className="text-sm text-slate-600">CRUD local com sincronizacao por operacao.</p>
                 </div>
                 <button
                   type="button"
@@ -405,7 +565,7 @@ export default function DashboardPage() {
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-2xl font-semibold text-slate-900">Projects</h2>
-                  <p className="text-sm text-slate-600">Gerencie cards e links dos projetos.</p>
+                  <p className="text-sm text-slate-600">CRUD local com fallback offline.</p>
                 </div>
                 <button
                   type="button"
