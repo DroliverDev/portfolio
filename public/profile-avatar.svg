@@ -1,0 +1,19 @@
+<svg width="520" height="520" viewBox="0 0 520 520" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="60" y1="40" x2="460" y2="480" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#EAF6F4"/>
+      <stop offset="1" stop-color="#D9ECE9"/>
+    </linearGradient>
+    <linearGradient id="shirt" x1="180" y1="280" x2="320" y2="500" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#001540"/>
+      <stop offset="1" stop-color="#0a2757"/>
+    </linearGradient>
+  </defs>
+  <rect width="520" height="520" rx="120" fill="url(#bg)"/>
+  <circle cx="260" cy="188" r="96" fill="#F7D8BF"/>
+  <path d="M164 394C164 330.487 215.487 279 279 279H241C304.513 279 356 330.487 356 394V480H164V394Z" fill="url(#shirt)"/>
+  <path d="M182 167C182 124.027 216.027 90 259 90H261C303.973 90 338 124.027 338 167V183H182V167Z" fill="#111827"/>
+  <circle cx="225" cy="188" r="8" fill="#1F2937"/>
+  <circle cx="296" cy="188" r="8" fill="#1F2937"/>
+  <path d="M231 229C246.333 243.667 274.6 244.2 290 229" stroke="#7C3E2B" stroke-width="8" stroke-linecap="round"/>
+</svg>
